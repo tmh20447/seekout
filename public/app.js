@@ -75,11 +75,56 @@ function segBind(el, cb) { el.querySelectorAll('button').forEach((b) => (b.oncli
 function connect(s) {
   sess = s; disconnect();
   sock = io({ path: '/socket.io', auth: { code: s.code, token: s.token }, transports: ['websocket', 'polling'] });
-  sock.on('state', (v) => { skew = v.now - Date.now(); const first = !V; V = v; if (first) buildGame(); render(); });
+  sock.on('state', (v) => { skew = v.now - Date.now(); const prev = V; const first = !V; V = v; if (first) buildGame(); render(); try { detectEvents(prev, v); } catch (e) { console.error(e); } });
   sock.on('fatal', (m) => { toast(m, true); localStorage.removeItem('seekout:' + s.code); V = null; landing(); });
   sock.on('connect_error', () => { if (Date.now() - ui.lastErr > 10000) { ui.lastErr = Date.now(); toast('Reconnecting…', true); } });
 }
 function disconnect() { if (sock) { sock.disconnect(); sock = null; } V = null; stopGps(); }
+
+// ------------------------------------------------------------ animations
+let seenLogT = 0, lastDrawKey = null;
+function detectEvents(prev, v) {
+  const r = v.round; const pr = prev?.round;
+  const newest = (r?.log || []).reduce((m, e) => Math.max(m, e.t), 0);
+  if (!prev || !pr || pr.n !== r?.n) { seenLogT = newest; lastDrawKey = r?.drawPending ? r.drawPending.cards.map((c) => c.uid).join() : null; return; }
+  if (!r) return;
+  const myRole = v.me?.role;
+  if (myRole === 'hider') {
+    if (r.pending && r.pending !== pr.pending) {
+      const q = r.questions.find((x) => x.id === r.pending);
+      if (q) { FX.question(q, content.categories[q.cat]); tab = 'hider'; render(); }
+    }
+    const key = r.drawPending ? r.drawPending.cards.map((c) => c.uid).join() : null;
+    if (key && key !== lastDrawKey) { FX.draw(r.drawPending.cards, r.drawPending.keep, cardHtml); tab = 'hider'; render(); }
+    lastDrawKey = key;
+  } else {
+    for (const e of [...(r.log || [])].reverse()) {
+      if (e.t <= seenLogT || e.kind !== 'curse') continue;
+      const m = e.msg.match(/^Curse cast: (.+?)(?: \((.+)\))?(?:\. Note: (.*))?$/);
+      const def = m && content.curses.find((c) => c.name === m[1]);
+      if (def) FX.curse(def, m[2] || '', m[3] || '', cardHtml);
+    }
+    for (const q of r.questions) {
+      const was = pr.questions.find((x) => x.id === q.id);
+      if (was && was.status === 'pending' && q.status !== 'pending') FX.answer(q, content.categories[q.cat]);
+    }
+  }
+  seenLogT = Math.max(seenLogT, newest);
+}
+
+function demoFx() {
+  const pc = (id) => content.powerups.find((p) => p.id === id);
+  const cu = (id) => content.curses.find((c) => c.id === id);
+  const cards = [{ uid: 'd1', type: 'time', name: '+8 min', minutes: 8, text: 'Time bonus. Adds 8 minutes to your score if it\u2019s in your hand when you\u2019re found.' },
+    { uid: 'd2', type: 'power', id: 'veto', name: pc('veto').name, text: pc('veto').text },
+    { uid: 'd3', type: 'curse', id: 'fog', name: cu('fog').name, text: cu('fog').text, cost: cu('fog').cost }];
+  const qc = content.categories.radar;
+  FX.question({ by: 'Dylan', text: qc.options[4].text, deadline: T() + 5 * 60000 }, qc);
+  FX.draw(cards, 1, cardHtml);
+  FX.curse(cu('coin'), 'tails, their next question will be canceled', '', cardHtml);
+  FX.curse(cu('dice'), 'rolled a 4: no questions for 12 min', '', cardHtml);
+  FX.answer({ text: content.categories.thermometer.options[1].text, answer: 'hotter', answerText: 'Hotter.', status: 'answered' }, content.categories.thermometer);
+}
 
 // ------------------------------------------------------------------ GPS
 let watchId = null, lastSent = null, wake = null;
@@ -476,8 +521,12 @@ function showMenu() {
     <button id="mDeck" style="width:100%">📖 Rules, questions &amp; deck</button>
     <button id="mFit" style="width:100%">🗺️ Show whole play area</button>
     <button id="mName" style="width:100%">✏️ Change my name</button>
+    <button id="mDemo" style="width:100%">✨ Preview animations</button>
+    <button id="mMute" style="width:100%">${FX.muted ? '🔈 Turn sounds & vibration on' : '🔇 Mute sounds & vibration'}</button>
     <button class="danger" id="mLeave" style="width:100%">🚪 Leave this game on this device</button></div>`, (m) => {
     $('#mDeck', m).onclick = showDeck; $('#mFit', m).onclick = () => { closeModal(); fitArea(); };
+    $('#mDemo', m).onclick = () => { closeModal(); demoFx(); };
+    $('#mMute', m).onclick = () => { FX.muted = !FX.muted; closeModal(); toast(FX.muted ? 'Muted' : 'Sounds on'); };
     $('#mName', m).onclick = () => { const n = prompt('Your name', V.me.name); if (n) emit('rename', { name: n }); closeModal(); };
     $('#mLeave', m).onclick = () => { if (!confirm('Forget this game on this device? You can rejoin with the code as a new player.')) return; localStorage.removeItem('seekout:' + V.code); localStorage.removeItem('seekout:last'); closeModal(); history.replaceState(null, '', '/'); landing(); };
   });
