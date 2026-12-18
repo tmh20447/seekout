@@ -28,6 +28,7 @@ const myPlayer = () => V?.players.find((p) => p.id === V.me?.id);
 // ---------------------------------------------------------------- routing
 async function boot() {
   content = await fetch('/api/content').then((r) => r.json());
+  registerSW();
   const m = location.pathname.match(/^\/g\/([A-Za-z0-9]{4,8})/);
   if (m) { const code = m[1].toUpperCase(); const s = loadSess(code); if (s) return connect(s); return landing(code); }
   landing();
@@ -76,24 +77,35 @@ function connect(s) {
   sess = s; disconnect();
   sock = io({ path: '/socket.io', auth: { code: s.code, token: s.token }, transports: ['websocket', 'polling'] });
   sock.on('state', (v) => { skew = v.now - Date.now(); const prev = V; const first = !V; V = v; if (first) buildGame(); render(); try { detectEvents(prev, v); } catch (e) { console.error(e); } });
+  sock.on('connect', reportVis);
   sock.on('fatal', (m) => { toast(m, true); localStorage.removeItem('seekout:' + s.code); V = null; landing(); });
   sock.on('connect_error', () => { if (Date.now() - ui.lastErr > 10000) { ui.lastErr = Date.now(); toast('Reconnecting…', true); } });
 }
 function disconnect() { if (sock) { sock.disconnect(); sock = null; } V = null; stopGps(); }
 
 // ------------------------------------------------------------ animations
-let seenLogT = 0, lastDrawKey = null;
+let seenLogT = 0, lastDrawKey = null, seenPending = null, seenAnswered = new Set();
+const seenKey = () => `seekout:seen:${V?.code}`;
+function loadSeen(v) { try { const o = JSON.parse(localStorage.getItem(`seekout:seen:${v.code}`)) || {}; if (o.n === v.round?.n) return o; } catch { /* none */ } return null; }
+function saveSeen(v) { try { localStorage.setItem(`seekout:seen:${v.code}`, JSON.stringify({ n: v.round?.n, t: seenLogT, draw: lastDrawKey, pending: seenPending, ans: [...seenAnswered].slice(-80) })); } catch { /* full */ } }
 function detectEvents(prev, v) {
-  const r = v.round; const pr = prev?.round;
+  const r = v.round; let pr = prev?.round;
   const newest = (r?.log || []).reduce((m, e) => Math.max(m, e.t), 0);
-  if (!prev || !pr || pr.n !== r?.n) { seenLogT = newest; lastDrawKey = r?.drawPending ? r.drawPending.cards.map((c) => c.uid).join() : null; return; }
   if (!r) return;
+  if (!prev || !pr || pr.n !== r.n) {
+    // first state on this page load (or a new round): replay anything this device hasn't shown yet
+    const seen = loadSeen(v);
+    if (!seen) { seenLogT = newest; lastDrawKey = r.drawPending ? r.drawPending.cards.map((c) => c.uid).join() : null; seenPending = r.pending; seenAnswered = new Set(r.questions.filter((q) => q.status !== 'pending').map((q) => q.id)); saveSeen(v); return; }
+    seenLogT = seen.t || 0; lastDrawKey = seen.draw || null; seenPending = seen.pending || null; seenAnswered = new Set(seen.ans || []);
+    pr = { pending: seenPending, questions: r.questions.map((q) => ({ id: q.id, status: seenAnswered.has(q.id) ? q.status : 'pending' })) };
+  }
   const myRole = v.me?.role;
   if (myRole === 'hider') {
-    if (r.pending && r.pending !== pr.pending) {
+    if (r.pending && r.pending !== pr.pending && r.pending !== seenPending) {
       const q = r.questions.find((x) => x.id === r.pending);
       if (q) { FX.question(q, content.categories[q.cat]); tab = 'hider'; render(); }
     }
+    seenPending = r.pending;
     const key = r.drawPending ? r.drawPending.cards.map((c) => c.uid).join() : null;
     if (key && key !== lastDrawKey) { FX.draw(r.drawPending.cards, r.drawPending.keep, cardHtml); tab = 'hider'; render(); }
     lastDrawKey = key;
@@ -105,12 +117,55 @@ function detectEvents(prev, v) {
       if (def) FX.curse(def, m[2] || '', m[3] || '', cardHtml);
     }
     for (const q of r.questions) {
+      if (q.status === 'pending' || seenAnswered.has(q.id)) continue;
       const was = pr.questions.find((x) => x.id === q.id);
-      if (was && was.status === 'pending' && q.status !== 'pending') FX.answer(q, content.categories[q.cat]);
+      if (!was || was.status === 'pending') FX.answer(q, content.categories[q.cat]);
     }
   }
+  for (const q of r.questions) if (q.status !== 'pending') seenAnswered.add(q.id);
   seenLogT = Math.max(seenLogT, newest);
+  saveSeen(v);
 }
+
+// ------------------------------------------------------------ notifications
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+let swReg = null;
+async function registerSW() { if (!('serviceWorker' in navigator) || !window.isSecureContext) return null; try { swReg = await navigator.serviceWorker.register('/sw.js', { scope: '/' }); } catch { swReg = null; } return swReg; }
+function pushState() {
+  if (!window.isSecureContext) return 'insecure';
+  if (isIOS() && !standalone()) return 'ios-home';
+  if (!pushSupported()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  if (Notification.permission === 'granted' && localStorage.getItem(`seekout:push:${V?.code}`) === '1') return 'on';
+  return 'off';
+}
+function urlB64(b) { const p = '='.repeat((4 - (b.length % 4)) % 4); const raw = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...raw].map((c) => c.charCodeAt(0))); }
+async function enablePush() {
+  const st = pushState();
+  if (st === 'insecure') return toast('Notifications need the secure link (https). Open the game from its https:// address.', true);
+  if (st === 'ios-home') return modal(`<h3 style="margin-top:0">Add SeekOut to your Home Screen</h3><p>On iPhone, notifications only work for apps on the Home Screen.</p><ol><li>Tap the <b>Share</b> button in Safari</li><li>Tap <b>Add to Home Screen</b></li><li>Open SeekOut from the new icon and tap 🔔 again</li></ol><button class="ghost" style="width:100%" onclick="document.getElementById('modal').classList.add('hidden')">OK</button>`);
+  if (st === 'unsupported') return toast('This browser can\u2019t do notifications.', true);
+  if (st === 'denied') return toast('Notifications are blocked for this site. Allow them in your browser\u2019s site settings.', true);
+  try {
+    const perm = await Notification.requestPermission(); if (perm !== 'granted') return toast('Notifications not allowed', true);
+    const reg = swReg || await registerSW(); if (!reg) throw new Error('Could not start the notification worker.');
+    await navigator.serviceWorker.ready;
+    const { key } = await fetch('/api/push-key').then((r) => r.json());
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(key) });
+    const r = await emit('pushSub', { sub: sub.toJSON() });
+    if (r.ok) { localStorage.setItem(`seekout:push:${V.code}`, '1'); toast('🔔 Notifications on'); render(); }
+  } catch (e) { toast(e.message || 'Could not turn on notifications', true); }
+}
+function pushBanner() {
+  const st = pushState(); if (st === 'on') return '';
+  const txt = { insecure: 'Notifications need the https:// link to this game.', 'ios-home': 'Add SeekOut to your Home Screen to get notifications.', unsupported: 'This browser can\u2019t show notifications.', denied: 'Notifications are blocked for this site.', off: 'Turn on notifications so you know when questions, curses and answers arrive while your phone is locked.' }[st];
+  return `<div class="banner" style="display:flex;gap:10px;align-items:center"><div style="flex:1" class="small">🔔 ${txt}</div>${['off', 'ios-home'].includes(st) ? '<button class="primary" id="pushOn" style="flex:0;white-space:nowrap">Turn on</button>' : ''}</div>`;
+}
+function reportVis() { if (sock?.connected) sock.emit('vis', { visible: document.visibilityState === 'visible' }); }
+document.addEventListener('visibilitychange', reportVis);
 
 function demoFx() {
   const pc = (id) => content.powerups.find((p) => p.id === id);
@@ -277,6 +332,7 @@ function vLobby() {
   if (V.phase === 'over' && last) {
     h.push(`<div class="banner good"><b>${esc(last.hiders.join(' & '))}</b> lasted <b>${last.seekMin} min</b> + ${last.bonusMin} min bonus = <b>${last.totalMin} min</b> (${last.questions} questions).</div>`);
   }
+  h.push(pushBanner());
   h.push(shareBlock());
   h.push(`<h3 style="margin:14px 0 4px">Players</h3><div class="players">${V.players.map((p) => `<div class="p"><span class="dotc ${p.connected ? 'on' : ''}"></span><span class="nm">${esc(p.name)}${p.host ? ' 👑' : ''}${p.id === V.me.id ? ' (you)' : ''}</span>
     ${isHost() || p.id === V.me.id ? `<select data-role="${p.id}">${['seeker', 'hider', 'spectator'].map((x) => `<option ${p.role === x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : `<span class="pill ${p.role}">${p.role}</span>`}
@@ -348,7 +404,7 @@ function travelBlock() {
 }
 
 function vAsk() {
-  const r = R(); const h = [travelBlock(), effectsBlock()];
+  const r = R(); const h = [pushBanner(), travelBlock(), effectsBlock()];
   if (V.phase === 'hiding') { h.push(`<div class="banner">The hider has a head start. Seeking begins in <b><span data-until="${r.hideEndsAt}"></span></b>.${V.settings.mode === 'home' ? ' Plan your route!' : ''}</div>`); return h.join(''); }
   if (V.phase === 'endgame') h.push(`<div class="banner bad"><b>Endgame!</b> You\u2019re in the hiding zone and the hider can\u2019t move. ${V.settings.mode === 'home' ? 'Travel around and tap the map to search spots within 500 ft of you.' : 'Spot them in person, then tap below.'}</div>`);
   if (V.settings.mode === 'gps' && (V.phase === 'endgame' || V.phase === 'seeking')) h.push(`<button class="good big" id="claim" style="width:100%;margin-bottom:10px">🎉 We found them!</button>`);
@@ -376,7 +432,7 @@ function cardHtml(c, opts = {}) {
 }
 
 function vHider() {
-  const r = R(); const t = T(); const h = [];
+  const r = R(); const t = T(); const h = [pushBanner()];
   if (r.outOfZone) h.push('<div class="banner bad">⚠️ You\u2019re outside your hiding zone! Get back in. Answers use your last spot inside the zone.</div>');
   if (V.phase === 'hiding') h.push(`<div class="banner">Go hide! The seekers start in <b><span data-until="${r.hideEndsAt}"></span></b>. When it ends, a ${r.zoneMi} mi zone locks around wherever you are.${V.settings.mode === 'home' ? ' Tap the map to travel. Trips take as long as the real ones.' : ''}</div>`);
   h.push(travelBlock());
@@ -419,6 +475,7 @@ function vCards() {
 // ------------------------------------------------------------- bindings
 function bindView(t, el) {
   const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => (b.onclick = fn));
+  on('#pushOn', enablePush);
   on('#copy', () => { navigator.clipboard?.writeText(`${location.origin}/g/${V.code}`); toast('Invite link copied'); });
   on('#share', () => navigator.share({ title: 'SeekOut', text: `Join my hide & seek game. Code ${V.code}`, url: `${location.origin}/g/${V.code}` }).catch(() => {}));
   el.querySelectorAll('[data-role]').forEach((s) => (s.onchange = () => emit('role', { playerId: s.dataset.role, role: s.value })));
@@ -521,11 +578,13 @@ function showMenu() {
     <button id="mDeck" style="width:100%">📖 Rules, questions &amp; deck</button>
     <button id="mFit" style="width:100%">🗺️ Show whole play area</button>
     <button id="mName" style="width:100%">✏️ Change my name</button>
+    <button id="mPush" style="width:100%">${pushState() === 'on' ? '🔔 Send a test notification' : '🔔 Turn on notifications'}</button>
     <button id="mDemo" style="width:100%">✨ Preview animations</button>
     <button id="mMute" style="width:100%">${FX.muted ? '🔈 Turn sounds & vibration on' : '🔇 Mute sounds & vibration'}</button>
     <button class="danger" id="mLeave" style="width:100%">🚪 Leave this game on this device</button></div>`, (m) => {
     $('#mDeck', m).onclick = showDeck; $('#mFit', m).onclick = () => { closeModal(); fitArea(); };
     $('#mDemo', m).onclick = () => { closeModal(); demoFx(); };
+    $('#mPush', m).onclick = async () => { closeModal(); if (pushState() === 'on') { const r = await emit('pushTest'); if (r.ok) toast('Test sent. Lock your phone to see it arrive.'); } else enablePush(); };
     $('#mMute', m).onclick = () => { FX.muted = !FX.muted; closeModal(); toast(FX.muted ? 'Muted' : 'Sounds on'); };
     $('#mName', m).onclick = () => { const n = prompt('Your name', V.me.name); if (n) emit('rename', { name: n }); closeModal(); };
     $('#mLeave', m).onclick = () => { if (!confirm('Forget this game on this device? You can rejoin with the code as a new player.')) return; localStorage.removeItem('seekout:' + V.code); localStorage.removeItem('seekout:last'); closeModal(); history.replaceState(null, '', '/'); landing(); };

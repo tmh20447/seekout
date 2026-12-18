@@ -73,6 +73,13 @@ class Room {
   }
 
   touch() { this.updatedAt = now(); this.dirty = true; }
+  // push notification hook (set by the server; not saved to disk)
+  notify(who, title, body, tag) {
+    if (typeof this._notifier !== 'function') return;
+    const list = who === 'all' ? Object.values(this.players) : who === 'hiders' ? this.hiders() : who === 'seekers' ? this.seekers().concat(Object.values(this.players).filter((p) => p.role === 'spectator'))
+      : [this.players[who]].filter(Boolean);
+    this._notifier(list.map((p) => p.id), { title, body: String(body || '').slice(0, 180), tag: `${this.code}-${tag || 'game'}`, url: `/g/${this.code}` });
+  }
   get size() { return this.settings.size; }
   get S() { return C.SIZES[this.size]; }
   hideMs() { return (this.settings.hideMin || this.S.hideMin) * 60_000; }
@@ -128,6 +135,7 @@ class Room {
       for (const p of Object.values(this.players)) p.pos = { lat: st.lat, lng: st.lng, t: now() };
       this.round.hiderPos = { lat: st.lat, lng: st.lng };
     }
+    this.notify('all', '🏁 Round started', `${this.hiders().map((h) => h.name).join(' & ')} is hiding. Seekers start in ${Math.round(this.hideMs() / 60000)} min.`, 'phase');
     this.log(`Round ${this.round.n} started. ${this.hiders().map((h) => h.name).join(' & ')} hiding for ${Math.round(this.hideMs() / 60000)} min.`, 'phase');
   }
 
@@ -149,6 +157,8 @@ class Room {
     r.seekStartedAt = now();
     this.phase = 'seeking';
     this.log('Hiding period over. Seekers, go! The hiding zone is locked.', 'phase');
+    this.notify('seekers', '🏃 Seekers, go!', 'The hiding period is over. Start asking questions.', 'phase');
+    this.notify('hiders', '🔒 Your hiding zone is locked', `Stay inside your ${this.S.zoneMi} mi zone. The seekers are coming.`, 'phase');
   }
 
   enterEndgame(byName) {
@@ -156,6 +166,8 @@ class Room {
     this.phase = 'endgame';
     for (const h of this.hiders()) { if (h.transit) { const ps = this.posOf(h); h.pos = { lat: ps.lat, lng: ps.lng, t: now() }; h.transit = null; this.round.hiderPos = { lat: ps.lat, lng: ps.lng }; } }
     this.log(`${byName} entered the hiding zone. Endgame! The hider is frozen in place.`, 'phase');
+    this.notify('hiders', '🚨 Endgame!', `${byName} is inside your zone. You\u2019re frozen. Don\u2019t move!`, 'phase');
+    this.notify('seekers', '🚨 Endgame!', `${byName} entered the hiding zone. Find them!`, 'phase');
   }
 
   found(byName) {
@@ -170,6 +182,7 @@ class Room {
       seekMin: +(seekMs / 60000).toFixed(1), bonusMin, totalMin: +total.toFixed(1), questions: r.questions.length, at: r.foundAt, hiderPos: r.hiderPos };
     this.history.push(entry);
     this.log(`${byName} found the hider! Hidden ${entry.seekMin} min + ${bonusMin} min bonus = ${entry.totalMin} min.`, 'phase');
+    this.notify('all', '🎉 Hider found!', `${entry.hiders.join(' & ')} lasted ${entry.totalMin} min (${entry.seekMin} + ${bonusMin} bonus).`, 'phase');
     return entry;
   }
 
@@ -269,6 +282,7 @@ class Room {
     // in person: seeker claims, hider confirms
     this.round.claim = { by: p.name, at: now() };
     this.log(`${p.name} says they found the hider. Hider, confirm!`, 'phase');
+    this.notify('hiders', '👀 Did they find you?', `${p.name} says they found you. Open the app to confirm.`, 'claim');
     return 'claimed';
   }
 
@@ -318,6 +332,7 @@ class Room {
     if (r.pickCat) r.pickCat = null;
     if (cat === 'thermometer') delete r.thermo[id];
     this.log(`${p.name} asked: ${q.text}`, 'question');
+    this.notify('hiders', `${def.icon} New ${def.label} question`, `${q.text} (answer within ${Math.round((q.deadline - now()) / 60000)} min)`, 'question');
     return q;
   }
 
@@ -345,6 +360,7 @@ class Room {
     delete q.result;
     r.pending = null;
     this.log(`Answer: ${q.answerText}`, 'answer');
+    this.notify('seekers', `${def.icon} ${def.label} answered`, `${q.text} → ${q.answerText}`, 'answer');
     this.startDraw(def.draw, def.keep);
   }
 
@@ -353,6 +369,7 @@ class Room {
     if (!q) return;
     if (C.CATEGORIES[q.cat].photo) {
       q.status = 'expired'; r.pending = null; q.answerText = 'The hider ran out of time. No photo, and no cards drawn.';
+      this.notify('seekers', '⌛ Photo timed out', 'The hider ran out of time. Ask your next question.', 'answer');
       this.log('Photo timer ran out. The hider gets no cards for it.', 'warn');
       return;
     }
@@ -421,6 +438,7 @@ class Room {
           this.discardCards([uid]);
           pq.status = 'vetoed'; pq.answerText = 'Vetoed by the hider.'; delete pq.result; r.pending = null;
           this.log('The hider played Veto. No answer.', 'cards');
+          this.notify('seekers', '🚫 Vetoed', `The hider vetoed: ${pq.text}`, 'answer');
           const def = C.CATEGORIES[pq.cat]; this.startDraw(def.draw, def.keep);
           return;
         }
@@ -461,6 +479,7 @@ class Room {
           r.moveUntil = now() + this.hideMs() / 2;
           r.frozenUntil = r.moveUntil;
           r.zone = null; r.remaining = this.settings.area; r.shapes = [];
+          this.notify('seekers', '📦 The hider is moving!', `You\u2019re frozen for ${Math.round(this.hideMs() / 120000)} min. The map resets.`, 'curse');
           this.log(`The hider is relocating! Seekers are frozen for ${Math.round(this.hideMs() / 120000)} min. Their old zone is revealed and the map resets.`, 'curse');
           return;
         }
@@ -491,6 +510,7 @@ class Room {
     if (e.pickCat) { r.pickCat = { cat: args.cat && C.CATEGORIES[args.cat] ? args.cat : null }; }
     if (e.riddle) { const [qq, a] = pick(C.RIDDLES); r.riddle = { q: qq, a, solved: false, from: def.name }; }
     if (e.task) r.tasks.push({ id: rid(4), name: def.name, text: def.text, note: String(args.note || '').slice(0, 140), done: false });
+    this.notify('seekers', `🔮 ${def.name}`, `${msgs.length ? msgs.join('; ') + '. ' : ''}${def.text}`, 'curse');
     this.log(`Curse cast: ${def.name}${msgs.length ? ` (${msgs.join('; ')})` : ''}${args.note ? `. Note: ${String(args.note).slice(0, 140)}` : ''}`, 'curse');
   }
 
@@ -509,6 +529,7 @@ class Room {
     const r = this.round; const t = now();
     for (const p of Object.values(this.players)) {
       if (p.transit && t >= p.transit.arriveAt) {
+        if (p.transit.arriveAt - p.transit.startedAt > 120_000) this.notify(p.id, '📍 You\u2019ve arrived', `${p.transit.summary || 'Trip'} complete.`, 'travel');
         p.pos = { ...p.transit.to, t }; p.transit = null; changed = true;
         if (p.role === 'hider' && r) this.updateHiderPos(p.pos);
       }
@@ -516,14 +537,15 @@ class Room {
       if (r && p.role === 'seeker') { const before = this.phase; this.checkZone(p); if (this.phase !== before) changed = true; }
     }
     if (!r) return changed;
+    if (this.phase === 'hiding' && !r.warned5 && r.hideEndsAt - t <= 5 * 60_000 && this.hideMs() > 10 * 60_000) { r.warned5 = true; this.notify('hiders', '⏳ 5 minutes left', 'Your hiding zone locks in 5 minutes. Get where you want to be.', 'phase'); }
     if (this.phase === 'hiding' && t >= r.hideEndsAt) { this.beginSeeking(); changed = true; }
-    if (r.moveUntil && t >= r.moveUntil && !r.zone && this.phase === 'seeking') { this.lockZone(); r.moveUntil = 0; this.log('The hider has settled. New zone locked. Seekers, go!', 'phase'); changed = true; }
+    if (r.moveUntil && t >= r.moveUntil && !r.zone && this.phase === 'seeking') { this.lockZone(); r.moveUntil = 0; this.log('The hider has settled. New zone locked. Seekers, go!', 'phase'); this.notify('seekers', '🏃 Unfrozen!', 'The hider has settled into a new zone. Go!', 'phase'); changed = true; }
     if (r.pending) {
       const q = r.questions.find((x) => x.id === r.pending);
       const cancel = r.effects.find((e) => e.kind === 'cancelNext' && !e.used && e.until > t);
       if (q && cancel && q.askedAt >= (cancel.castAt || 0)) {
         cancel.used = true; q.status = 'canceled'; q.answerText = 'Canceled by the Coin Toss curse.'; delete q.result; r.pending = null;
-        const def = C.CATEGORIES[q.cat]; this.startDraw(def.draw, def.keep); this.log('Coin Toss curse: that question was canceled.', 'curse'); changed = true;
+        const def = C.CATEGORIES[q.cat]; this.startDraw(def.draw, def.keep); this.log('Coin Toss curse: that question was canceled.', 'curse'); this.notify('seekers', '🪙 Question canceled', 'The Coin Toss curse canceled your question.', 'answer'); changed = true;
       } else if (q && t >= q.deadline) { this.autoAnswer(); changed = true; }
     }
     const before = r.effects.length;
@@ -586,7 +608,7 @@ class Room {
   }
 
   toJSON() {
-    const { dirty, ...rest } = this; return rest;
+    const { dirty, _notifier, ...rest } = this; return rest;
   }
   static fromJSON(o) { const r = Object.create(Room.prototype); Object.assign(r, o); r.settings.preset = 'chattanooga'; r.settings.area = presetArea('chattanooga'); if (r.settings.start && !G.inside(r.settings.start, r.settings.area)) r.settings.start = null; return r; }
 }

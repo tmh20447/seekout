@@ -39,7 +39,11 @@ window.FX = (() => {
 
   // ---------------------------------------------------------------- engine
   function run(fn) { queue.push(fn); if (!busy) next(); }
+  // never play while the page isn't on screen: wait until the player opens the app
+  const visible = () => new Promise((res) => { if (document.visibilityState === 'visible') return res(); const h = () => { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', h); setTimeout(res, 350); } }; document.addEventListener('visibilitychange', h); });
   async function next() {
+    if (!queue.length) { busy = false; return; }
+    busy = true; await visible();
     const fn = queue.shift(); if (!fn) { busy = false; return; }
     busy = true; const f = el();
     try { await fn(f); } catch (e) { console.error(e); }

@@ -10,6 +10,7 @@ const { Server } = require('socket.io');
 const C = require('./content');
 const G = require('./geo');
 const { Store } = require('./game');
+const Push = require('./push');
 
 const PORT = +process.env.PORT || 8790;
 const DATA = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
@@ -17,6 +18,18 @@ const BASE = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
 fs.mkdirSync(path.join(DATA, 'uploads'), { recursive: true });
 G.setCacheDir(path.join(DATA, 'osm-cache'));
 const store = new Store(DATA);
+Push.init(DATA);
+const visibleSocks = new Map(); // playerId -> Set(socketId) of sockets whose page is on screen
+function attachNotifier(r) {
+  Object.defineProperty(r, '_notifier', { configurable: true, enumerable: false, writable: true, value: (ids, payload) => {
+    for (const id of ids) {
+      const p = r.players[id]; if (!p?.push?.length) continue;
+      if (visibleSocks.get(id)?.size) continue; // they're looking at the app: the animation covers it
+      Push.send(p, payload).then(() => { r.dirty = true; }).catch(() => {});
+    }
+  } });
+}
+for (const r of store.rooms.values()) attachNotifier(r);
 
 const app = express();
 app.disable('x-powered-by');
@@ -33,6 +46,7 @@ app.use((req, res, next) => {
 const nm = path.join(__dirname, '..', 'node_modules');
 app.use('/vendor/leaflet', express.static(path.join(nm, 'leaflet', 'dist'), { maxAge: '7d' }));
 app.use('/uploads', express.static(path.join(DATA, 'uploads'), { maxAge: '1d', fallthrough: false }));
+app.get('/sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Service-Worker-Allowed', '/'); res.sendFile(path.join(__dirname, '..', 'public', 'sw.js')); });
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: '5m' }));
 
 // tiny rate limiter (per IP, per bucket)
@@ -44,6 +58,7 @@ function limited(ip, bucket, max, perMs) {
 }
 setInterval(() => { const t = Date.now(); for (const [k, a] of hits) if (!a.some((x) => t - x < 3600_000)) hits.delete(k); }, 600_000).unref();
 
+app.get('/api/push-key', (req, res) => res.json({ key: Push.publicKey }));
 app.get('/api/health', (req, res) => res.json({ ok: true, rooms: store.rooms.size }));
 app.get('/api/content', (req, res) => res.json({
   sizes: C.SIZES, categories: Object.fromEntries(Object.entries(C.CATEGORIES).map(([k, v]) => [k, { label: v.label, icon: v.icon, draw: v.draw, keep: v.keep, blurb: v.blurb, photo: !!v.photo, options: v.options.map((o) => ({ id: o, text: v.text(o) })) }])),
@@ -54,7 +69,7 @@ app.post('/api/rooms', (req, res) => {
   if (limited(req.ip, 'create', 10, 3600_000)) return res.status(429).json({ error: 'Too many new rooms. Try later.' });
   try {
     const { name, settings } = req.body || {};
-    const r = store.create(name, settings || {});
+    const r = store.create(name, settings || {}); attachNotifier(r);
     const host = r.players[r.hostId];
     res.json({ code: r.code, playerId: host.id, token: host.token });
   } catch (e) { res.status(400).json({ error: e.message }); }
@@ -167,10 +182,14 @@ io.on('connection', (socket) => {
   handle('foundMe', () => { hider(); r.found(`${p.name} (self-reported)`); });
   handle('confirmFound', () => { hider(); r.confirmFound(p.name); });
   handle('denyClaim', () => { hider(); r.denyClaim(p.name); });
+  handle('pushSub', (d) => { Push.addSub(p, d.sub); r.touch(); return { count: p.push.length }; });
+  handle('pushTest', () => { if (!p.push?.length) throw new Error('No notification subscription on this player yet.'); return Push.send(p, { title: '🔔 SeekOut notifications are on', body: 'You\u2019ll get questions, curses and answers here when the app isn\u2019t open.', tag: `${r.code}-test`, url: `/g/${r.code}` }).then(() => ({ sent: true })); });
+  socket.on('vis', (d) => { if (!visibleSocks.has(p.id)) visibleSocks.set(p.id, new Set()); const set = visibleSocks.get(p.id); if (d && d.visible) set.add(socket.id); else set.delete(socket.id); });
   handle('chat', (d) => { const m = String(d.text || '').trim().slice(0, 200); if (m) r.log(`${p.name}: ${m}`, 'chat'); });
 
   socket.on('disconnect', () => {
     const set = sockOf.get(p.id); if (set) set.delete(socket.id);
+    visibleSocks.get(p.id)?.delete(socket.id);
     if (!set || !set.size) { p.connected = false; r.touch(); broadcast(r); }
   });
 });
