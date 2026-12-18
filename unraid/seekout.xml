@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>SeekOut</Name>
+  <Repository>ghcr.io/tmh20447/seekout:latest</Repository>
+  <Registry>https://github.com/tmh20447/seekout/pkgs/container/seekout</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/tmh20447/seekout</Support>
+  <Project>https://github.com/tmh20447/seekout</Project>
+  <Overview>SeekOut: a self-hosted hide-and-seek game for phones. Play in person with live GPS or at home on the map with real public-transit travel times. Questions shade the map automatically; the hider draws from a 100-card deck of time bonuses, powerups and curses.</Overview>
+  <Category>GameServers: Other:</Category>
+  <WebUI>http://[IP]:[PORT:8790]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/tmh20447/seekout/main/public/icon.svg</Icon>
+  <Config Name="Web UI Port" Target="8790" Default="8790" Mode="tcp" Description="Port for the game web app." Type="Port" Display="always" Required="true" Mask="false">8790</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/seekout" Mode="rw" Description="Games, uploaded photos and map cache." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/seekout</Config>
+  <Config Name="Google Maps API Key" Target="GOOGLE_MAPS_API_KEY" Default="" Mode="" Description="Optional. Enables real Google public-transit ETAs (needed for CARTA buses in Chattanooga). Enable the Directions API on the key." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Public URL" Target="PUBLIC_URL" Default="" Mode="" Description="Optional. Only needed if served under a sub-path." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Room expiry (days)" Target="ROOM_EXPIRE_DAYS" Default="14" Mode="" Description="Delete idle games and their photos after this many days." Type="Variable" Display="advanced" Required="false" Mask="false">14</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+</Container>
