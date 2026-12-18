@@ -38,7 +38,7 @@ function landing(joinCode) {
   const last = localStorage.getItem('seekout:last'); const lastS = last && loadSess(last);
   app.innerHTML = `<div class="landing">
     <div class="logo">Seek<span>Out</span></div>
-    <div class="muted">Hide &amp; seek across your city. Play in person with live GPS, or from home on the map with real transit times.</div>
+    <div class="muted">Hide &amp; seek across the Chattanooga metro. Play in person with live GPS, or from home on the map with real transit times.</div>
     ${lastS && !joinCode ? `<div class="card"><div class="row"><div>Rejoin game <b>${esc(last)}</b> as ${esc(lastS.name || 'you')}</div><button class="primary" id="rejoin" style="flex:0">Rejoin</button></div></div>` : ''}
     <div class="card stack"><h3>Join a game</h3>
       <label>Game code</label><input id="jcode" maxlength="8" autocapitalize="characters" placeholder="ABCDE" value="${esc(joinCode || '')}">
@@ -254,9 +254,7 @@ function vSettings() {
   <label>Size</label>${seg('ssize', Object.keys(V.sizes).map((k) => [k, k[0].toUpperCase() + k.slice(1)]), s.size)}
   <div class="small muted">${esc(sz.label)}: ${sz.zoneMi} mi hiding zone, answers due in ${sz.answerMin} min (photos ${sz.photoMin}), time bonuses ×${sz.bonusMult}.</div>
   <label>Head start (minutes)</label><input id="shide" type="number" min="1" max="600" value="${s.hideMin || sz.hideMin}" ${dis}>
-  <label>Play area</label><select id="sarea" ${dis}>${Object.entries(V.presets).map(([k, l]) => `<option value="${k}" ${s.preset === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}<option value="custom" ${s.preset === 'custom' ? 'selected' : ''}>Custom: ${esc(s.area?.properties?.name || 'drawn on map')}</option></select>
-  ${isHost() ? `<div class="row" style="margin-top:8px"><button id="drawPoly">✏️ Draw area</button><button id="drawCircle">⭕ Circle area</button></div>
-  <div id="drawUi"></div>` : ''}
+  <label>Play area</label><div class="banner" style="margin:0">📍 ${esc(s.area?.properties?.name || 'Chattanooga metro')}: everything inside the dotted line on the map.</div>
   ${s.mode === 'home' ? `<label>Travel speed (at home)</label>${seg('sspeed', [['real', 'Real ETA'], ['2x', '2× faster'], ['4x', '4× faster'], ['instant', 'Instant']], s.speed)}
   <div class="small muted">Real ETA = you wait exactly as long as the real trip would take, including waiting for the next bus. ${V.google ? 'Using Google transit times.' : '<b>No Google key set</b>: using free transit data where available, otherwise walking time.'}</div>
   <label class="row" style="color:var(--text)"><input type="checkbox" id="sdrive" style="width:auto;flex:0" ${s.allowDrive ? 'checked' : ''} ${dis}> Allow driving</label>
@@ -391,13 +389,9 @@ function bindView(t, el) {
     const segs = { smode: 'mode', ssize: 'size', sspeed: 'speed' };
     for (const [id, key] of Object.entries(segs)) { const s = $('#' + id, el); s && segBind(s, (v) => emit('settings', { [key]: v })); }
     $('#shide').onchange = (e) => emit('settings', { hideMin: +e.target.value });
-    $('#sarea').onchange = (e) => { if (e.target.value !== 'custom') emit('settings', { preset: e.target.value }).then(() => setTimeout(fitArea, 200)); };
     $('#sseen').onchange = (e) => emit('settings', { hiderSeesSeekers: e.target.checked });
     $('#sdrive') && ($('#sdrive').onchange = (e) => emit('settings', { allowDrive: e.target.checked }));
     $('#setStart') && ($('#setStart').onclick = () => { ui.drawMode = 'start'; toast('Tap the map where everyone starts'); });
-    $('#drawPoly').onclick = () => { ui.drawMode = 'poly'; ui.draft = []; drawUi(); };
-    $('#drawCircle').onclick = () => { ui.drawMode = 'circle'; ui.draft = []; drawUi(); };
-    drawUi();
   }
   // seeker
   on('[data-cat]', (e) => { ui.cat = ui.cat === e.currentTarget.dataset.cat ? null : e.currentTarget.dataset.cat; render(); });

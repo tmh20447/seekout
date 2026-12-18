@@ -44,8 +44,9 @@ async function main() {
     assert(st.host.players.length === 3, 'host sees 3 players');
 
     console.log('settings & roles');
-    let r = await em('host', 'settings', { preset: 'downtown', speed: 'instant', hideMin: 1 });
-    assert(r.ok, 'settings saved (downtown, instant travel, 1 min head start)');
+    let r = await em('host', 'settings', { speed: 'instant', hideMin: 1, preset: 'downtown', area: { type: 'Polygon', coordinates: [[[0,0],[1,0],[1,1],[0,0]]] } });
+    assert(r.ok, 'settings saved (instant travel, 1 min head start)');
+    assert(st.host.settings.preset === 'chattanooga' && /Chattanooga/.test(st.host.settings.area.properties.name), 'play area stays Chattanooga metro (other areas ignored)');
     r = await em('host', 'settings', { start: { lat: 35.0456, lng: -85.3097 } });
     assert(r.ok, 'start point set');
     r = await em('host', 'role', { playerId: h2.playerId, role: 'hider' }); assert(r.ok, 'Chelleigh set as hider');

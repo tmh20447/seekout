@@ -1,6 +1,6 @@
 # SeekOut
 
-A self-hosted hide-and-seek game for phones, in the style of the "Hide + Seek" transit game format. All questions and cards are original.
+A self-hosted hide-and-seek game for phones, played across the Chattanooga metro, in the style of the "Hide + Seek" transit game format. All questions and cards are original.
 
 - **In person:** live GPS, real photos. **At home:** tap the map to travel; trips take as long as the real public-transit trip (Google Directions if a key is set, otherwise [Transitous](https://transitous.org), then walking). Speed options: real, 2×, 4×, instant.
 - Six question types (Matching, Measuring, Radar, Thermometer, Tentacles, Photo). Answers are computed from the hider's real location and shade the seekers' map automatically (OpenStreetMap data via Overpass).

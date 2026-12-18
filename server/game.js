@@ -20,8 +20,6 @@ function sizeVal(v, size) { if (!Array.isArray(v)) return v; return v[{ small: 0
 const PRESETS = {
   chattanooga: { label: 'Chattanooga metro (incl. Ringgold, East Ridge, Hixson, Signal Mtn)', poly: [
     [-85.47, 35.30], [-85.05, 35.30], [-84.94, 35.12], [-84.97, 34.86], [-85.15, 34.80], [-85.37, 34.84], [-85.50, 34.98], [-85.47, 35.30]] },
-  downtown: { label: 'Downtown Chattanooga + North Shore (walkable)', poly: [
-    [-85.335, 35.075], [-85.285, 35.075], [-85.28, 35.035], [-85.315, 35.025], [-85.335, 35.04], [-85.335, 35.075]] },
 };
 
 function presetArea(key) {
@@ -53,14 +51,14 @@ class Room {
     this.settings = {
       mode: settings.mode === 'home' ? 'home' : 'gps',
       size: C.SIZES[settings.size] ? settings.size : 'medium',
-      preset: settings.preset || 'chattanooga',
+      preset: 'chattanooga', // the play area is fixed: Chattanooga metro only
       area: null,
       hiderSeesSeekers: !!settings.hiderSeesSeekers,
       speed: SPEEDS[settings.speed] ? settings.speed : 'real', // at-home travel: real ETA or faster
       allowDrive: !!settings.allowDrive,
       hideMin: null, // null = size default
     };
-    this.settings.area = (settings.area && validateArea(settings.area)) || presetArea(this.settings.preset);
+    this.settings.area = presetArea('chattanooga');
     const host = this.addPlayer(hostName);
     this.hostId = host.id;
   }
@@ -91,13 +89,11 @@ class Room {
     if (s.speed && SPEEDS[s.speed]) this.settings.speed = s.speed;
     if ('allowDrive' in s) this.settings.allowDrive = !!s.allowDrive;
     if ('hideMin' in s) { const m = +s.hideMin; this.settings.hideMin = m >= 1 && m <= 600 ? Math.round(m) : null; }
-    if (s.preset && PRESETS[s.preset]) { this.settings.preset = s.preset; this.settings.area = presetArea(s.preset); }
     if (s.start) {
       const st = { lat: +s.start.lat, lng: +s.start.lng };
       if (!G.inside(st, this.settings.area)) throw new Error('The start point must be inside the play area.');
       this.settings.start = st;
     }
-    if (s.area) { const a = validateArea(s.area); if (!a) throw new Error('That play area is too small, too big, or not a shape.'); this.settings.preset = 'custom'; this.settings.area = a; if (this.settings.start && !G.inside(this.settings.start, a)) this.settings.start = null; }
     this.touch();
   }
 
@@ -592,7 +588,7 @@ class Room {
   toJSON() {
     const { dirty, ...rest } = this; return rest;
   }
-  static fromJSON(o) { const r = Object.create(Room.prototype); Object.assign(r, o); return r; }
+  static fromJSON(o) { const r = Object.create(Room.prototype); Object.assign(r, o); r.settings.preset = 'chattanooga'; r.settings.area = presetArea('chattanooga'); if (r.settings.start && !G.inside(r.settings.start, r.settings.area)) r.settings.start = null; return r; }
 }
 
 // ------------------------------------------------------------------- store
