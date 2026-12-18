@@ -202,7 +202,7 @@ function buildGame() {
     <div id="map"></div>
     <div class="sheet" id="sheet"><div class="grab" id="grab"></div><div class="tabs" id="tabs"></div><div class="sheet-body" id="body"></div></div></div>`;
   map = L.map('map', { zoomControl: false, attributionControl: true, tap: true }).setView([35.05, -85.3], 11);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 20, subdomains: 'abcd', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>' }).addTo(map);
+  L.tileLayer('/tiles/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
   for (const k of ['area', 'shade', 'shapes', 'zone', 'players', 'path', 'draft']) L_[k] = L.layerGroup().addTo(map);
   map.on('click', onMapClick);
   $('#grab').onclick = () => { sheetMin = !sheetMin; $('#sheet').classList.toggle('min', sheetMin); setTimeout(() => map.invalidateSize(), 250); };

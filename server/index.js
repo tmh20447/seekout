@@ -46,6 +46,37 @@ app.use((req, res, next) => {
 const nm = path.join(__dirname, '..', 'node_modules');
 app.use('/vendor/leaflet', express.static(path.join(nm, 'leaflet', 'dist'), { maxAge: '7d' }));
 app.use('/uploads', express.static(path.join(DATA, 'uploads'), { maxAge: '1d', fallthrough: false }));
+// Map tiles: fetched server-side from OpenStreetMap (or TILE_URL) and cached in /data/tiles,
+// so the app needs no API key and repeat views never leave the server.
+const TILE_URL = process.env.TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_DIR = path.join(DATA, 'tiles');
+const TILE_MAX_AGE = 14 * 864e5;
+const tileInflight = new Map();
+app.get('/tiles/:z/:x/:y.png', async (req, res) => {
+  const z = +req.params.z, x = +req.params.x, y = +req.params.y;
+  if (![z, x, y].every(Number.isInteger) || z < 0 || z > 19 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return res.status(400).end();
+  const file = path.join(TILE_DIR, String(z), String(x), `${y}.png`);
+  const send = (buf) => { res.setHeader('Content-Type', 'image/png'); res.setHeader('Cache-Control', 'public, max-age=604800'); res.end(buf); };
+  try { const st = fs.statSync(file); if (Date.now() - st.mtimeMs < TILE_MAX_AGE) return send(fs.readFileSync(file)); } catch { /* not cached */ }
+  const key = `${z}/${x}/${y}`;
+  try {
+    let p = tileInflight.get(key);
+    if (!p) {
+      p = (async () => {
+        const r = await fetch(TILE_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y), { headers: { 'User-Agent': 'SeekOut/1.0 (self-hosted hide-and-seek game; https://github.com/tmh20447/seekout)' }, signal: AbortSignal.timeout(10000) });
+        if (!r.ok) throw new Error('upstream ' + r.status);
+        const buf = Buffer.from(await r.arrayBuffer());
+        fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, buf);
+        return buf;
+      })().finally(() => tileInflight.delete(key));
+      tileInflight.set(key, p);
+    }
+    send(await p);
+  } catch (e) {
+    try { return send(fs.readFileSync(file)); } catch { /* no stale copy */ }
+    res.status(502).end();
+  }
+});
 app.get('/sw.js', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Service-Worker-Allowed', '/'); res.sendFile(path.join(__dirname, '..', 'public', 'sw.js')); });
 app.use(express.static(path.join(__dirname, '..', 'public'), { maxAge: '5m' }));
 
